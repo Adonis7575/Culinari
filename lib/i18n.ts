@@ -2,6 +2,8 @@
 // UI rows are [en, es, fr, pt, de, it, id]. TERMS rows are [es, fr, pt, de, it, id]
 // keyed by the English value the app (and the AI prompts) use internally.
 
+import { NUTRITION_UI } from "./i18n-nutrition";
+
 export const LANGUAGES = [
   { code: "en", name: "English", native: "English", locale: "en-US" },
   { code: "es", name: "Spanish", native: "Español", locale: "es" },
@@ -15,7 +17,7 @@ export const LANGUAGES = [
 export type LanguageCode = typeof LANGUAGES[number]["code"];
 export type Language = typeof LANGUAGES[number];
 
-const LANGUAGE_INDEX: Record<LanguageCode, number> = {
+export const LANGUAGE_INDEX: Record<LanguageCode, number> = {
   en: 0, es: 1, fr: 2, pt: 3, de: 4, it: 5, id: 6,
 };
 
@@ -382,6 +384,7 @@ const UI = {
   cooksNote: ["Cook's note", "Nota del chef", "Le mot du chef", "Nota do chef", "Hinweis vom Koch", "Nota dello chef", "Catatan koki"],
   perServingN: ["{n} / serving", "{n} / porción", "{n} / portion", "{n} / porção", "{n} / Portion", "{n} / porzione", "{n} / porsi"],
   pdfFooter: ["MADE FOR YOUR TABLE", "HECHO PARA TU MESA", "CONÇU POUR VOTRE TABLE", "FEITO PARA A SUA MESA", "FÜR DEINEN TISCH GEMACHT", "FATTO PER LA TUA TAVOLA", "DIBUAT UNTUK MEJAMU"],
+  ...NUTRITION_UI,
 } as const satisfies Record<string, Row>;
 
 export type UIKey = keyof typeof UI;

@@ -22,14 +22,33 @@ const spaceMono = Space_Mono({
   display: "swap",
 });
 
+const description = "Turn the ingredients you have into complete recipes, plan your week, and keep a food journal with macros and plate balance.";
+
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL
+  || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "http://localhost:3000");
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: "Culinaria — AI Recipe Platform",
-  description: "Generate, discover, and customize recipes with AI",
+  description,
+  applicationName: "Culinaria",
+  openGraph: {
+    title: "Culinaria — AI Recipe Platform",
+    description,
+    type: "website",
+    siteName: "Culinaria",
+    images: [{ url: "/images/editorial/chicken-hero.webp", width: 1254, height: 1254, alt: "Roasted lemon chicken with tomatoes and herbs" }],
+  },
+  twitter: { card: "summary_large_image", title: "Culinaria — AI Recipe Platform", description },
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#fbf7f1" },
+    { media: "(prefers-color-scheme: dark)", color: "#1b1410" },
+  ],
 };
 
 const themeInitScript = `

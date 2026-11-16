@@ -8,6 +8,7 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
+    "test": "node --no-warnings --experimental-strip-types --test \"tests/*.test.ts\"",
     "optimize:images": "node scripts/optimize-images.mjs"
   },
   "dependencies": {

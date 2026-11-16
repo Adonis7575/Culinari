@@ -29,6 +29,11 @@ function isRateLimited(identifier: string): boolean {
   for (const [key, entry] of rateLimits) {
     if (entry.resetsAt <= now) rateLimits.delete(key);
   }
+  // Bound memory if many distinct addresses arrive inside one window.
+  if (!rateLimits.has(identifier) && rateLimits.size >= 5_000) {
+    const oldestKey = rateLimits.keys().next().value;
+    if (oldestKey) rateLimits.delete(oldestKey);
+  }
   const existing = rateLimits.get(identifier);
   if (!existing || existing.resetsAt <= now) {
     rateLimits.set(identifier, { count: 1, resetsAt: now + RATE_LIMIT_WINDOW_MS });
@@ -39,6 +44,9 @@ function isRateLimited(identifier: string): boolean {
 }
 
 function isSameOrigin(req: NextRequest): boolean {
+  // Browsers label cross-site requests; refuse those before looking at Origin.
+  const fetchSite = req.headers.get("sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return false;
   const origin = req.headers.get("origin");
   if (!origin) return true;
   try {

@@ -1,7 +1,7 @@
 "use client";
 
 // Culinaria: multi-select dietary needs, textures, expanded cuisines, cook mode, scaling, and surprise.
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { animate, createScope, stagger } from "animejs";
 import {
@@ -15,6 +15,7 @@ import {
   Clock,
   Diamond,
   DownloadSimple,
+  ForkKnife,
   GlobeHemisphereWest,
   Leaf,
   MoonStars,
@@ -27,7 +28,10 @@ import {
   X,
 } from "@phosphor-icons/react";
 import { usePersistentState } from "../hooks/usePersistentState";
+import { useNutritionJournal } from "../hooks/useNutritionJournal";
 import { callClaude, type Recipe } from "../lib/recipe-api";
+import { MEAL_IDS, dateKey, entryFromRecipe, type MealId } from "../lib/nutrition";
+import NutritionPage, { MEAL_LABEL } from "./NutritionPage";
 import { downloadRecipePdf } from "../lib/recipe-pdf";
 import {
   LANGUAGES,
@@ -134,6 +138,96 @@ function cloneRecipe(recipe: Recipe): Recipe {
     steps: [...recipe.steps],
     nutrition: { ...recipe.nutrition },
   };
+}
+
+// ─── Stored-data guards ──────────────────────────────────────────────────────
+// localStorage can hold anything (older versions, hand edits, other tabs), so
+// every list is validated before a page renders it.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function sanitizeSavedRecipes(value: unknown): Recipe[] {
+  if (!Array.isArray(value)) return [];
+  const recipes: Recipe[] = [];
+  for (const item of value) {
+    if (!isRecord(item) || typeof item.name !== "string" || !item.name.trim()) continue;
+    const nutrition = isRecord(item.nutrition) ? item.nutrition : {};
+    const number = (candidate: unknown) => typeof candidate === "number" && Number.isFinite(candidate) ? Math.max(0, candidate) : 0;
+    recipes.push({
+      name: item.name,
+      cuisine: typeof item.cuisine === "string" ? item.cuisine : "Custom",
+      description: typeof item.description === "string" ? item.description : "",
+      time: typeof item.time === "string" ? item.time : "",
+      difficulty: typeof item.difficulty === "string" ? item.difficulty : "Intermediate",
+      servings: Math.max(1, Math.round(number(item.servings)) || 2),
+      ingredients: Array.isArray(item.ingredients)
+        ? item.ingredients.filter(isRecord).map(ingredient => ({
+            amount: typeof ingredient.amount === "string" ? ingredient.amount : "",
+            name: typeof ingredient.name === "string" ? ingredient.name : "",
+          })).filter(ingredient => ingredient.name)
+        : [],
+      steps: Array.isArray(item.steps) ? item.steps.filter((step): step is string => typeof step === "string" && Boolean(step.trim())) : [],
+      nutrition: {
+        calories: number(nutrition.calories), protein: number(nutrition.protein),
+        carbs: number(nutrition.carbs), fat: number(nutrition.fat),
+      },
+      tips: typeof item.tips === "string" ? item.tips : "",
+      emoji: typeof item.emoji === "string" ? item.emoji : "",
+      calories: number(item.calories),
+      rating: number(item.rating),
+    });
+  }
+  return recipes;
+}
+
+function sanitizePantry(value: unknown): PantryItem[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(isRecord)
+    .filter(item => typeof item.name === "string" && item.name.trim())
+    .map(item => ({
+      name: String(item.name).slice(0, 80),
+      qty: typeof item.qty === "string" ? item.qty.slice(0, 40) : "",
+      status: item.status === "low" ? "low" as const : "ok" as const,
+    }));
+}
+
+function sanitizeMealPlan(value: unknown): MealPlan {
+  const source = isRecord(value) ? value : {};
+  return PLAN_DAYS.reduce<MealPlan>((plan, day) => {
+    const stored = isRecord(source[day]) ? source[day] : {};
+    const fallback = MEAL_PLAN[day];
+    const meal = (key: MealKey) => typeof stored[key] === "string" && stored[key] ? String(stored[key]).slice(0, 120) : fallback[key];
+    return {
+      ...plan,
+      [day]: {
+        b: meal("b"), l: meal("l"), d: meal("d"),
+        cal: typeof stored.cal === "number" && Number.isFinite(stored.cal) ? stored.cal : fallback.cal,
+      },
+    };
+  }, {});
+}
+
+/** Locks page scroll and closes on Escape while a modal is open; restores focus after. */
+function useModalDismiss(open: boolean, onClose: () => void) {
+  const closeRef = useRef(onClose);
+  useEffect(() => { closeRef.current = onClose; }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeRef.current();
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => {
+      window.removeEventListener("keydown", closeOnEscape);
+      document.body.style.overflow = previousOverflow;
+      previouslyFocused?.focus();
+    };
+  }, [open]);
 }
 
 const STORAGE_KEYS = {
@@ -639,8 +733,17 @@ function RecipeOutput({ recipe, saved, isImproving, onSave, onRecipeChange, onIm
   const [draftRecipe, setDraftRecipe] = useState<Recipe>(() => cloneRecipe(recipe));
   const [editError, setEditError] = useState<string|null>(null);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
+  const [showLogPicker, setShowLogPicker] = useState(false);
   const substituteRequestId = useId();
   const { t, term, lang } = useI18n();
+  const { addEntries } = useNutritionJournal();
+
+  const logToJournal = (meal: MealId) => {
+    // The stepper scales the batch, not the portion: one serving is what gets eaten.
+    addEntries(dateKey(new Date()), [entryFromRecipe(recipe, meal, 1, t("ntOneServing"))]);
+    setShowLogPicker(false);
+    onToast?.(t("ntLogged", { name: recipe.name, meal: t(MEAL_LABEL[meal]) }), "✓");
+  };
   const DAYS = ["Mon","Tue","Wed","Thu","Fri","Sat","Sun"];
 
   const factor = (recipe.servings || 1) > 0 ? servings / (recipe.servings || 1) : 1;
@@ -1049,7 +1152,28 @@ function RecipeOutput({ recipe, saved, isImproving, onSave, onRecipeChange, onIm
             {isDownloadingPdf ? t("preparingPdf") : t("downloadPdf")}
           </button>
           <div style={{position:"relative"}}>
-            <button type="button" className="btn-action" aria-expanded={showPicker} onClick={() => setShowPicker(p=>!p)}>📅 {t("addToPlanner")}</button>
+            <button type="button" className="btn-action" aria-expanded={showLogPicker} onClick={() => { setShowLogPicker(p=>!p); setShowPicker(false); }}>
+              <ForkKnife size={17} weight="bold" aria-hidden="true" />
+              {t("ntLogToDiary")}
+            </button>
+            {showLogPicker && (
+              <div className="planner-picker-panel" role="group" aria-label={t("ntChooseMeal")}>
+                <div>
+                  <div className="planner-picker-label">{t("ntChooseMeal")}</div>
+                  <div className="picker-meal-row" style={{flexWrap:"wrap"}}>
+                    {MEAL_IDS.map(meal=>(
+                      <button type="button" key={meal} className="picker-chip" onClick={()=>logToJournal(meal)}>{t(MEAL_LABEL[meal])}</button>
+                    ))}
+                  </div>
+                </div>
+                <div className="planner-picker-label" style={{textTransform:"none",letterSpacing:0}}>
+                  {t("perServingN", { n: `${recipe.nutrition?.calories ?? 0} ${lang==="id"?"kkal":"kcal"}` })}
+                </div>
+              </div>
+            )}
+          </div>
+          <div style={{position:"relative"}}>
+            <button type="button" className="btn-action" aria-expanded={showPicker} onClick={() => { setShowPicker(p=>!p); setShowLogPicker(false); }}>📅 {t("addToPlanner")}</button>
             {showPicker && (
               <div className="planner-picker-panel" role="group" aria-label={t("chooseSlot")}>
                 <div>
@@ -1082,6 +1206,7 @@ function RecipeOutput({ recipe, saved, isImproving, onSave, onRecipeChange, onIm
 
 // ─── GeneratorPage ────────────────────────────────────────────────────────────
 const QUICK = ["chicken","garlic","tomatoes","pasta","lemon","onion","ginger","rice","eggs","cheese"];
+const MAX_INGREDIENTS = 30;
 
 function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, onToast }: {
   onSave: (r:Recipe)=>void; savedIds: Set<string>;
@@ -1091,7 +1216,7 @@ function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, o
 }) {
   const { t, term, lang, localizeError } = useI18n();
   const [ingredients, setIngredients] = useState<string[]>(
-    initialIngredients?.length ? initialIngredients : ["chicken", "garlic", "tomatoes", "lemon"]
+    initialIngredients?.length ? initialIngredients.slice(0, MAX_INGREDIENTS) : ["chicken", "garlic", "tomatoes", "lemon"]
   );
 
   const [input, setInput] = useState("");
@@ -1107,10 +1232,25 @@ function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, o
   const [recipe, setRecipe] = useState<Recipe|null>(null);
   const [error, setError] = useState<string|null>(null);
   const [improving, setImproving] = useState(false);
+  const resultsRef = useRef<HTMLDivElement>(null);
+  const requestRef = useRef(0);
+
+  // The composer sits above the fold; bring the progress and the result into view.
+  const revealResults = useCallback(() => {
+    window.requestAnimationFrame(() => {
+      const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      resultsRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+    });
+  }, []);
+
+  // The page only becomes tall enough to show the whole recipe once it has rendered.
+  useEffect(() => {
+    if (recipe) revealResults();
+  }, [recipe, revealResults]);
 
   const addIngredient = () => {
     const v = input.trim().toLowerCase();
-    if (v && !ingredients.includes(v)) setIngredients(p => [...p, v]);
+    if (v && !ingredients.includes(v) && ingredients.length < MAX_INGREDIENTS) setIngredients(p => [...p, v]);
     setInput("");
   };
 
@@ -1122,14 +1262,18 @@ function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, o
     err instanceof Error && err.message ? localizeError(err.message) : t("unknownError");
 
   const runGenerate = async (params: {ingredients:string[];cuisine:string;diets:string[];customDiet:string;texture:string;time:string;skill:string;calories:string}) => {
+    const request = ++requestRef.current;
     setLoading(true); setError(null); setRecipe(null);
+    revealResults();
     try {
       const result = await callClaude(buildRecipePrompt(params, lang));
+      if (request !== requestRef.current) return;
       setRecipe(result);
     } catch (err) {
+      if (request !== requestRef.current) return;
       setError(t("generationFailed", { msg: errorText(err) }));
     }
-    finally { setLoading(false); }
+    finally { if (request === requestRef.current) setLoading(false); }
   };
 
   const generate = () => runGenerate({ ingredients, cuisine, diets, customDiet, texture, time, skill, calories });
@@ -1147,15 +1291,19 @@ function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, o
 
   const improve = async (instruction: string) => {
     if (!recipe || improving) return;
+    const request = ++requestRef.current;
     setImproving(true);
     setError(null);
     try {
       const result = await callClaude(buildImprovePrompt(recipe, instruction, lang));
+      if (request !== requestRef.current) return;
       setRecipe(result);
     } catch (err) {
+      if (request !== requestRef.current) return;
       setError(t("improvementFailed", { msg: errorText(err) }));
+      revealResults();
     }
-    finally { setImproving(false); }
+    finally { if (request === requestRef.current) setImproving(false); }
   };
 
   const [titleLine1, titleLine2, titleLine3] = t("heroTitle").split("|");
@@ -1375,6 +1523,7 @@ function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, o
         <span>{t("promise")}</span>
       </div>
 
+      <div ref={resultsRef} className="generator-results-anchor" />
       {error && <div className="error-message" role="alert" style={{maxWidth:"860px",margin:"0 auto 2rem"}}>{error}</div>}
       {loading && (
         <div className="loading-state generator-results" role="status" aria-live="polite">
@@ -1397,7 +1546,7 @@ function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, o
 // ─── DiscoverPage ─────────────────────────────────────────────────────────────
 type SampleRecipe = typeof SAMPLE_RECIPES[0];
 
-type AmbientVariant = "discover" | "pantry" | "planner" | "saved";
+type AmbientVariant = "discover" | "pantry" | "planner" | "saved" | "nutrition";
 
 const AMBIENT_ASSETS: Record<AmbientVariant, { primary: string; secondary: string }> = {
   discover: {
@@ -1415,6 +1564,10 @@ const AMBIENT_ASSETS: Record<AmbientVariant, { primary: string; secondary: strin
   saved: {
     primary: "/images/editorial/basil.webp",
     secondary: "/images/editorial/tomato.webp",
+  },
+  nutrition: {
+    primary: "/images/editorial/lemon.webp",
+    secondary: "/images/editorial/herb-scatter.webp",
   },
 };
 
@@ -1548,7 +1701,9 @@ function DiscoverPage({ onSave, savedIds, onAddToPlanner, onToast }: {
   const [loading, setLoading] = useState(false);
   const [improving, setImproving] = useState(false);
   const [error, setError] = useState<string|null>(null);
-  const lastFocusedRef = useRef<HTMLElement|null>(null);
+  const requestRef = useRef(0);
+  // One generation per dish and language per visit: reopening a card is instant and free.
+  const cacheRef = useRef(new Map<string, Recipe>());
 
   const filters = ["All", ...Array.from(new Set(SAMPLE_RECIPES.map(r=>r.cuisine)))];
   const dietFilters = ["All", ...Array.from(new Set(SAMPLE_RECIPES.flatMap(r=>r.tags)))
@@ -1570,66 +1725,55 @@ function DiscoverPage({ onSave, savedIds, onAddToPlanner, onToast }: {
     (diffFilter==="All" || r.diff===diffFilter)
   );
 
-  useEffect(() => {
-    if (!activeCard) return;
-
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setActiveCard(null);
-        setGeneratedRecipe(null);
-        setError(null);
-      }
-    };
-
-    window.addEventListener("keydown", closeOnEscape);
-    return () => {
-      window.removeEventListener("keydown", closeOnEscape);
-      document.body.style.overflow = previousOverflow;
-      lastFocusedRef.current?.focus();
-    };
-  }, [activeCard]);
-
   const openCard = async (card: SampleRecipe) => {
-    if (!activeCard) {
-      lastFocusedRef.current = document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    }
+    const request = ++requestRef.current;
+    const cacheKey = `${lang}:${card.id}`;
+    const cached = cacheRef.current.get(cacheKey);
     setActiveCard(card);
-    setGeneratedRecipe(null);
     setError(null);
-    setLoading(true);
+    setImproving(false);
+    setGeneratedRecipe(cached ?? null);
+    setLoading(!cached);
+    if (cached) return;
     try {
       const result = await callClaude(buildDiscoverPrompt(card, lang, {
         name: term(card.name),
         cuisine: term(card.cuisine),
         time: formatMinutes(lang, card.mins),
       }));
+      cacheRef.current.set(cacheKey, result);
+      // A slower earlier request must not overwrite the dish that is open now.
+      if (request !== requestRef.current) return;
       setGeneratedRecipe(result);
     } catch (err) {
+      if (request !== requestRef.current) return;
       const msg = err instanceof Error && err.message ? localizeError(err.message) : t("unknownError");
       setError(t("generateFailedMsg", { msg }));
     }
-    finally { setLoading(false); }
+    finally { if (request === requestRef.current) setLoading(false); }
   };
 
-  const closeModal = () => { setActiveCard(null); setGeneratedRecipe(null); setError(null); };
+  const closeModal = useCallback(() => {
+    requestRef.current += 1;
+    setActiveCard(null); setGeneratedRecipe(null); setError(null); setLoading(false); setImproving(false);
+  }, []);
+  useModalDismiss(Boolean(activeCard), closeModal);
 
   const improve = async (instruction: string) => {
     if (!generatedRecipe || improving) return;
+    const request = ++requestRef.current;
     setImproving(true);
     setError(null);
     try {
       const result = await callClaude(buildImprovePrompt(generatedRecipe, instruction, lang));
+      if (request !== requestRef.current) return;
       setGeneratedRecipe(result);
     } catch (err) {
+      if (request !== requestRef.current) return;
       const msg = err instanceof Error && err.message ? localizeError(err.message) : t("unknownError");
       setError(t("improvementFailed", { msg }));
     }
-    finally { setImproving(false); }
+    finally { if (request === requestRef.current) setImproving(false); }
   };
 
   return (
@@ -1712,11 +1856,14 @@ function DiscoverPage({ onSave, savedIds, onAddToPlanner, onToast }: {
               </div>
             )}
 
-            {error && !loading && (
+            {error && !loading && !generatedRecipe && (
               <div className="modal-error-card">
                 <p role="alert" style={{color:"var(--error)",marginBottom:"1rem"}}>{error}</p>
                 <button type="button" className="btn-add" onClick={()=>openCard(activeCard)}>{t("tryAgain")}</button>
               </div>
+            )}
+            {error && !loading && generatedRecipe && (
+              <div className="error-message" role="alert" style={{marginBottom:"1rem"}}>{error}</div>
             )}
 
             {generatedRecipe && !loading && (
@@ -1749,10 +1896,11 @@ function DiscoverPage({ onSave, savedIds, onAddToPlanner, onToast }: {
 }
 
 // ─── PantryPage ───────────────────────────────────────────────────────────────
-function PantryPage({ items, setItems, onGenerateFromPantry }: {
+function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
   items: PantryItem[];
   setItems: React.Dispatch<React.SetStateAction<PantryItem[]>>;
   onGenerateFromPantry: () => void;
+  onToast: (msg: string, icon?: string) => void;
 }) {
   const { t, term } = useI18n();
   const [newItem, setNewItem] = useState("");
@@ -1762,7 +1910,14 @@ function PantryPage({ items, setItems, onGenerateFromPantry }: {
   const [editStatus, setEditStatus] = useState<PantryStatus>("ok");
 
   const add = () => {
-    if (newItem.trim()) { setItems(p=>[...p,{name:newItem.trim(),qty:t("oneUnit"),status:"ok"}]); setNewItem(""); }
+    const name = newItem.trim();
+    if (!name) return;
+    if (items.some(item => item.name.toLowerCase() === name.toLowerCase() || term(item.name).toLowerCase() === name.toLowerCase())) {
+      onToast(t("alreadyInPantry", { name }), "!");
+      return;
+    }
+    setItems(p=>[...p,{name,qty:t("oneUnit"),status:"ok"}]);
+    setNewItem("");
   };
   const startEdit = (i: number) => {
     setEditingIdx(i); setEditName(term(items[i].name)); setEditQty(term(items[i].qty)); setEditStatus(items[i].status);
@@ -1860,6 +2015,7 @@ function PantryPage({ items, setItems, onGenerateFromPantry }: {
 // ─── PlannerPage ──────────────────────────────────────────────────────────────
 function PlannerPage({ mealPlan, onRegenerate }: { mealPlan: MealPlan; onRegenerate: () => void }) {
   const { t, term, lang } = useI18n();
+  const { goals } = useNutritionJournal();
   const days = Object.keys(mealPlan);
   return (
     <div className="page ambient-page">
@@ -1868,9 +2024,10 @@ function PlannerPage({ mealPlan, onRegenerate }: { mealPlan: MealPlan; onRegener
         <div style={{marginBottom:"1.5rem"}}>
           <div className="hero-eyebrow" style={{justifyContent:"flex-start",marginBottom:"0.5rem"}}>{t("aiMealPlanner")}</div>
           <PageTitle {...titleParts(t("plannerTitle"))} />
+          <p style={{color:"var(--text-muted)",fontSize:"0.85rem"}}>{t("planFromGoals")}</p>
         </div>
         <div style={{display:"flex",gap:"1rem",marginBottom:"1.5rem",flexWrap:"wrap",alignItems:"center"}}>
-          {[[t("target"),t("kcalPerDay", { n: formatNumber(lang, 1800) })],[t("protein"),"120g"],[t("carbs"),"200g"],[t("fat"),"65g"]].map(([label,val])=>(
+          {[[t("target"),t("kcalPerDay", { n: formatNumber(lang, goals.calories) })],[t("protein"),`${goals.protein}g`],[t("carbs"),`${goals.carbs}g`],[t("fat"),`${goals.fat}g`]].map(([label,val])=>(
             <div key={label} style={{background:"var(--surface)",border:"1px solid var(--border)",borderRadius:"12px",padding:"0.75rem 1.25rem",textAlign:"center"}}>
               <div style={{fontFamily:"var(--font-mono),monospace",fontSize:"0.65rem",textTransform:"uppercase",letterSpacing:"0.1em",color:"var(--smoke)",marginBottom:"0.2rem"}}>{label}</div>
               <div style={{fontFamily:"var(--font-display),Georgia,serif",fontSize:"1.3rem",fontWeight:600,color:"var(--bark)"}}>{val}</div>
@@ -1898,8 +2055,51 @@ function PlannerPage({ mealPlan, onRegenerate }: { mealPlan: MealPlan; onRegener
 }
 
 // ─── SavedPage ────────────────────────────────────────────────────────────────
-function SavedPage({ saved, onRemove }: { saved:Recipe[]; onRemove:(r:Recipe)=>void }) {
-  const { t, term } = useI18n();
+function SavedPage({ saved, onRemove, onUpdate, onAddToPlanner, onToast }: {
+  saved: Recipe[];
+  onRemove: (r: Recipe) => void;
+  onUpdate: (previousName: string, next: Recipe) => void;
+  onAddToPlanner: (recipe: Recipe, day: string, meal: MealKey) => void;
+  onToast: (msg: string, icon?: string) => void;
+}) {
+  const { t, term, lang, localizeError } = useI18n();
+  const [activeName, setActiveName] = useState<string|null>(null);
+  const [improving, setImproving] = useState(false);
+  const [error, setError] = useState<string|null>(null);
+  const requestRef = useRef(0);
+  const active = activeName ? saved.find(recipe => recipe.name === activeName) ?? null : null;
+
+  const closeModal = useCallback(() => {
+    requestRef.current += 1;
+    setActiveName(null); setImproving(false); setError(null);
+  }, []);
+  useModalDismiss(Boolean(active), closeModal);
+
+  const replaceActive = (next: Recipe) => {
+    if (!active) return;
+    onUpdate(active.name, next);
+    setActiveName(next.name);
+  };
+
+  const improve = async (instruction: string) => {
+    if (!active || improving) return;
+    const request = ++requestRef.current;
+    const previousName = active.name;
+    setImproving(true);
+    setError(null);
+    try {
+      const result = await callClaude(buildImprovePrompt(active, instruction, lang));
+      if (request !== requestRef.current) return;
+      onUpdate(previousName, result);
+      setActiveName(result.name);
+    } catch (err) {
+      if (request !== requestRef.current) return;
+      const msg = err instanceof Error && err.message ? localizeError(err.message) : t("unknownError");
+      setError(t("improvementFailed", { msg }));
+    }
+    finally { if (request === requestRef.current) setImproving(false); }
+  };
+
   return (
     <div className="page ambient-page">
       <AmbientPageBackground variant="saved" />
@@ -1910,34 +2110,68 @@ function SavedPage({ saved, onRemove }: { saved:Recipe[]; onRemove:(r:Recipe)=>v
         </div>
         {saved.length===0 ? (
           <div className="empty-state">
-            <div className="empty-icon">♡</div>
+            <div className="empty-icon" aria-hidden="true">♡</div>
             <div className="empty-text">{t("noSaved")}</div>
-            <p style={{fontSize:"0.9rem",color:"var(--smoke)",marginTop:"0.5rem"}}>{t("noSavedSub")}</p>
+            <p style={{fontSize:"0.9rem",color:"var(--text-muted)",marginTop:"0.5rem"}}>{t("noSavedSub")}</p>
           </div>
         ) : (
           <div className="recipe-grid">
             {saved.map((r,i)=>(
-              <article key={i} className="recipe-card saved-card">
+              <article key={`${r.name}-${i}`} className="recipe-card saved-card">
                 <div className="recipe-card-img">
-                  <span style={{position:"relative",zIndex:1,fontSize:"3rem"}}>{r.emoji||"🍽️"}</span>
+                  <span style={{position:"relative",zIndex:1,fontSize:"3rem"}} aria-hidden="true">{r.emoji||"🍽️"}</span>
                   <div className="recipe-card-img-overlay"/>
                   <span className="recipe-card-tag">{r.cuisine ? term(r.cuisine) : t("custom")}</span>
                 </div>
                 <div className="recipe-card-body">
-                  <div className="recipe-card-name">{r.name}</div>
+                  <h2 className="recipe-card-name">{r.name}</h2>
                   <div className="recipe-card-meta">
                     <span>⏱ {r.time||t("notSet")}</span>
                     <span>🔥 {r.nutrition?.calories||r.calories||t("notSet")} {t("calUnit")}</span>
                   </div>
-                  <button type="button" className="btn-action" style={{marginTop:"0.75rem",width:"100%",justifyContent:"center",background:"var(--warm-white)"}} onClick={()=>onRemove(r)}>
-                    {t("remove")}
-                  </button>
+                  <div className="saved-card-actions">
+                    <button type="button" className="btn-action saved-card-view" disabled={!r.ingredients.length || !r.steps.length} onClick={()=>{ setError(null); setActiveName(r.name); }}>
+                      {t("viewRecipe")}
+                    </button>
+                    <button type="button" className="btn-action" aria-label={t("removeNamed", { name: r.name })} onClick={()=>onRemove(r)}>
+                      {t("remove")}
+                    </button>
+                  </div>
                 </div>
               </article>
             ))}
           </div>
         )}
       </div>
+
+      {active && (
+        <div className="modal-overlay" onClick={closeModal}>
+          <div className="modal-inner" role="dialog" aria-modal="true" aria-label={active.name} onKeyDown={trapDialogFocus} onClick={e=>e.stopPropagation()}>
+            <button type="button" className="modal-close" aria-label={t("closeRecipeDialog")} autoFocus onClick={closeModal}>✕</button>
+            {error && <div className="error-message" role="alert" style={{marginBottom:"1rem"}}>{error}</div>}
+            <div style={{position:"relative"}}>
+              {improving && (
+                <div className="improve-overlay">
+                  <div className="loading-spinner"/>
+                  <div className="loading-label" style={{fontSize:"1rem"}}>{t("improvingRecipe")}</div>
+                </div>
+              )}
+              <RecipeOutput
+                key={`${active.name}-${active.servings}`}
+                recipe={active}
+                saved
+                isImproving={improving}
+                onSave={()=>{ onRemove(active); closeModal(); }}
+                onRecipeChange={replaceActive}
+                onImprove={improve}
+                onTryAnother={()=>improve(DIFFERENT_RECIPE_PROMPT)}
+                onAddToPlanner={(day,meal)=>onAddToPlanner(active,day,meal)}
+                onToast={onToast}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2057,6 +2291,7 @@ const NAV_TABS: Array<{ id: string; label: UIKey }> = [
   { id: "discover", label: "navDiscover" },
   { id: "pantry", label: "navPantry" },
   { id: "planner", label: "navPlanner" },
+  { id: "nutrition", label: "navNutrition" },
   { id: "saved", label: "navSaved" },
 ];
 
@@ -2064,12 +2299,28 @@ function CulinariaApp() {
   const { t, lang } = useI18n();
   const [tab, setTab] = useState("generate");
   const [storedTheme, setTheme] = usePersistentState<ThemeMode>(STORAGE_KEYS.theme, "light");
-  const [saved, setSaved] = usePersistentState<Recipe[]>(STORAGE_KEYS.saved, EMPTY_RECIPES);
+  const [storedSaved, setSaved] = usePersistentState<Recipe[]>(STORAGE_KEYS.saved, EMPTY_RECIPES);
   const [toasts, setToasts] = useState<Array<{id:number;msg:string;icon:string}>>([]);
-  const [pantryItems, setPantryItems] = usePersistentState<PantryItem[]>(STORAGE_KEYS.pantry, PANTRY_ITEMS);
-  const [pendingIngredients, setPendingIngredients] = useState<string[]>([]);
-  const [mealPlan, setMealPlan] = usePersistentState<MealPlan>(STORAGE_KEYS.mealPlan, MEAL_PLAN);
+  const [storedPantry, setPantryItems] = usePersistentState<PantryItem[]>(STORAGE_KEYS.pantry, PANTRY_ITEMS);
+  // Bumping the session remounts the generator with a fresh ingredient list from the pantry.
+  const [generatorSeed, setGeneratorSeed] = useState<{ session: number; ingredients: string[] }>({ session: 0, ingredients: [] });
+  const [storedMealPlan, setMealPlan] = usePersistentState<MealPlan>(STORAGE_KEYS.mealPlan, MEAL_PLAN);
+  const saved = useMemo(() => sanitizeSavedRecipes(storedSaved), [storedSaved]);
+  const pantryItems = useMemo(() => sanitizePantry(storedPantry), [storedPantry]);
+  const mealPlan = useMemo(() => sanitizeMealPlan(storedMealPlan), [storedMealPlan]);
   const toastRef = useRef(0);
+  const navTabsRef = useRef<HTMLDivElement>(null);
+
+  const changeTab = (next: string) => {
+    setTab(next);
+    window.scrollTo({ top: 0 });
+  };
+
+  useEffect(() => {
+    // On narrow screens the tab row scrolls; keep the current tab in view.
+    const active = navTabsRef.current?.querySelector<HTMLElement>('[aria-current="page"]');
+    active?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [tab]);
   const theme: ThemeMode = storedTheme === "dark" ? "dark" : "light";
 
   useEffect(() => {
@@ -2085,16 +2336,23 @@ function CulinariaApp() {
 
   const handleSave = (recipe: Recipe) => {
     if (saved.find(r=>r.name===recipe.name)) {
-      setSaved(p=>p.filter(r=>r.name!==recipe.name));
+      setSaved(p=>sanitizeSavedRecipes(p).filter(r=>r.name!==recipe.name));
       addToast(t("recipeRemoved"),"✕");
     } else {
-      setSaved(p=>[...p,recipe]);
+      setSaved(p=>[...sanitizeSavedRecipes(p),recipe]);
       addToast(t("recipeSaved"),"♡");
     }
   };
 
+  const handleUpdateSaved = (previousName: string, next: Recipe) => {
+    setSaved(p=>sanitizeSavedRecipes(p).map(r=>r.name===previousName ? next : r));
+  };
+
   const handleAddToPlanner = (recipe: Recipe, day: string, meal: MealKey) => {
-    setMealPlan(p=>({...p, [day]:{...p[day],[meal]:recipe.name}}));
+    setMealPlan(p=>{
+      const plan = sanitizeMealPlan(p);
+      return plan[day] ? {...plan, [day]:{...plan[day],[meal]:recipe.name}} : plan;
+    });
     const label = meal==="b"?t("breakfast"):meal==="l"?t("lunch"):t("dinner");
     addToast(t("addedToPlan", { day: weekdayLabel(lang, day), meal: label }), "📅");
   };
@@ -2119,11 +2377,11 @@ function CulinariaApp() {
             </div>
           </div>
           <div className="nav-actions">
-            <div className="nav-tabs">
+            <div className="nav-tabs" ref={navTabsRef}>
               {NAV_TABS.map(item=>{
                 const badge = item.id === "saved" ? saved.length || null : null;
                 return (
-                  <button type="button" key={item.id} aria-current={tab===item.id?"page":undefined} className={`nav-tab${tab===item.id?" active":""}`} onClick={()=>setTab(item.id)}>
+                  <button type="button" key={item.id} aria-current={tab===item.id?"page":undefined} className={`nav-tab${tab===item.id?" active":""}`} onClick={()=>changeTab(item.id)}>
                     {t(item.label)}{badge?<span className="nav-badge">{badge}</span>:null}
                   </button>
                 );
@@ -2144,11 +2402,15 @@ function CulinariaApp() {
           </div>
         </nav>
         <main id="main-content" tabIndex={-1}>
-          {tab==="generate" && <GeneratorPage onSave={handleSave} savedIds={savedIds} initialIngredients={pendingIngredients} onAddToPlanner={handleAddToPlanner} onToast={addToast}/>}
+          {/* The generator stays mounted so a recipe in progress survives a visit to another tab. */}
+          <div hidden={tab!=="generate"}>
+            <GeneratorPage key={generatorSeed.session} onSave={handleSave} savedIds={savedIds} initialIngredients={generatorSeed.ingredients} onAddToPlanner={handleAddToPlanner} onToast={addToast}/>
+          </div>
           {tab==="discover" && <DiscoverPage onSave={handleSave} savedIds={savedIds} onAddToPlanner={handleAddToPlanner} onToast={addToast}/>}
-          {tab==="pantry" && <PantryPage items={pantryItems} setItems={setPantryItems} onGenerateFromPantry={()=>{setPendingIngredients(pantryItems.map(i=>i.name));setTab("generate");}}/>}
+          {tab==="pantry" && <PantryPage items={pantryItems} setItems={update=>setPantryItems(p=>typeof update==="function" ? update(sanitizePantry(p)) : update)} onToast={addToast} onGenerateFromPantry={()=>{setGeneratorSeed(seed=>({ session: seed.session+1, ingredients: pantryItems.map(i=>i.name) }));changeTab("generate");}}/>}
           {tab==="planner" && <PlannerPage mealPlan={mealPlan} onRegenerate={handleRegeneratePlan}/>}
-          {tab==="saved" && <SavedPage saved={saved} onRemove={handleSave}/>}
+          {tab==="nutrition" && <NutritionPage savedRecipes={saved} onToast={addToast} background={<AmbientPageBackground variant="nutrition" />}/>}
+          {tab==="saved" && <SavedPage saved={saved} onRemove={handleSave} onUpdate={handleUpdateSaved} onAddToPlanner={handleAddToPlanner} onToast={addToast}/>}
         </main>
         <FeedbackWidget currentView={tab} />
         <Toast toasts={toasts}/>

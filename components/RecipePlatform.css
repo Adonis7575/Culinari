@@ -5,11 +5,14 @@
     --warm-white: oklch(0.954 0.018 74);
     --bark: oklch(0.24 0.045 43);
     --bark-deep: oklch(0.19 0.038 43);
-    --terra: oklch(0.61 0.15 43);
-    --terra-hover: oklch(0.56 0.15 42);
-    --sage: oklch(0.55 0.07 145);
+    /* Accent, sage and smoke are tuned to clear WCAG AA (4.5:1) as text on the cream and
+       warm-white surfaces and under on-accent text. */
+    --terra: oklch(0.55 0.15 43);
+    --terra-hover: oklch(0.5 0.15 42);
+    --sage: oklch(0.5 0.07 145);
     --gold: oklch(0.75 0.13 80);
-    --smoke: oklch(0.55 0.045 70);
+    --gold-text: oklch(0.5 0.1 75);
+    --smoke: oklch(0.52 0.045 70);
     --ash: oklch(0.84 0.02 70);
     --charcoal: oklch(0.21 0.008 70);
     --surface: oklch(0.995 0.004 75);
@@ -17,7 +20,7 @@
     --on-accent: oklch(0.985 0.006 75);
     --text-strong: oklch(0.29 0.035 43);
     --text-muted: oklch(0.52 0.035 55);
-    --text-faint: oklch(0.67 0.025 55);
+    --text-faint: oklch(0.55 0.03 55);
     --sage-wash: oklch(0.96 0.025 145);
     --terra-wash: oklch(0.96 0.025 35);
     --gold-wash: oklch(0.975 0.03 85);
@@ -55,6 +58,7 @@
     --terra-hover: oklch(0.77 0.14 45);
     --sage: oklch(0.72 0.085 145);
     --gold: oklch(0.8 0.13 82);
+    --gold-text: oklch(0.8 0.13 82);
     --smoke: oklch(0.73 0.03 70);
     --ash: oklch(0.38 0.025 62);
     --charcoal: oklch(0.86 0.012 70);
@@ -482,7 +486,7 @@
     outline: none; transition: border-color 0.2s;
   }
   .ingredient-input:focus { border-color: var(--terra); }
-  .ingredient-input::placeholder { color: var(--ash); }
+  .ingredient-input::placeholder { color: var(--text-muted); opacity: 1; }
   .btn-add {
     padding: 0.65rem 1.25rem; border-radius: 10px;
     min-height: 44px;
@@ -902,7 +906,7 @@
     display: flex; gap: 1rem; font-size: 0.78rem; color: var(--smoke);
     font-family: var(--font-mono), monospace;
   }
-  .recipe-card-rating { color: var(--gold); }
+  .recipe-card-rating { color: var(--gold-text); }
 
   .pantry-page { padding: 2rem; max-width: 860px; margin: 0 auto; }
   .pantry-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
@@ -1324,13 +1328,15 @@
     .lang-trigger { padding: 0 0.55rem; }
     .nav-actions { width: 100%; }
     .nav-tabs {
-      width: 100%; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 0.15rem; overflow: visible;
+      /* Six tabs: share the row when they fit, scroll sideways when a language runs long. */
+      width: 100%; display: flex; gap: 0.1rem; padding: 3px;
+      overflow-x: auto; scrollbar-width: none; scroll-snap-type: x proximity;
     }
+    .nav-tabs::-webkit-scrollbar { display: none; }
     .theme-toggle { position: absolute; top: 0.4rem; right: 0.75rem; }
     .nav-tab {
-      min-width: 0; min-height: 44px; padding: 0.4rem 0.15rem;
-      font-size: 0.72rem; white-space: nowrap;
+      flex: 1 0 auto; min-width: 44px; min-height: 44px; padding: 0.4rem 0.5rem;
+      font-size: 0.72rem; white-space: nowrap; scroll-snap-align: center;
     }
     .page { padding-top: 120px; }
     .page-ambience { inset: 104px 0 0; }
@@ -1870,6 +1876,13 @@
   .generator-results {
     padding: 0 1rem;
   }
+  .generator-results-anchor { scroll-margin-top: 120px; }
+  .saved-card-actions { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+  .saved-card-actions .btn-action { flex: 1; justify-content: center; background: var(--warm-white); }
+  .saved-card-actions .saved-card-view { flex: 1.6; background: var(--contrast-surface); color: var(--on-contrast); border-color: var(--contrast-surface); }
+  .saved-card-actions .btn-action:disabled { cursor: not-allowed; }
+  .saved-card { cursor: default; }
+  [hidden] { display: none !important; }
 
   @media (max-width: 1180px) {
     .editorial-hero { padding-inline: 34px; }
@@ -1991,7 +2004,13 @@
     .editorial-promise { align-items: flex-start; text-align: left; }
     .feedback-widget { right: 0.75rem; bottom: 0.75rem; }
     .feedback-panel { width: min(350px, calc(100vw - 2.5rem)); max-height: calc(100vh - 5.75rem); }
-    .feedback-trigger { min-height: 46px; padding-inline: 0.85rem; }
+    /* Icon-only on phones so the button stops covering buttons and meal names. */
+    .feedback-trigger { width: 48px; min-height: 48px; padding: 0; }
+    .feedback-trigger > span {
+      position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden;
+      clip: rect(0, 0, 0, 0); white-space: nowrap;
+    }
+    main { padding-bottom: 4.5rem; }
     .toast-container { right: 0.75rem; bottom: 5rem; left: 0.75rem; align-items: flex-end; }
   }
 

@@ -1,4 +1,4 @@
-# Culina — AI Recipe Platform
+# Culinaria — AI Recipe Platform
 
 Generate, discover, and customize recipes with AI.
 
@@ -31,31 +31,50 @@ Open http://localhost:3000 — done.
 
 ---
 
+## Checks
+
+```bash
+npm run lint
+npm run typecheck
+npm test          # unit tests; needs Node 22.6 or newer
+npm run build
+```
+
 ## Project Structure
 
 ```
-culina/
-├── app/
-│   ├── layout.tsx              # Root layout
-│   ├── page.tsx                # Entry → loads RecipePlatform
-│   └── api/
-│       └── claude/
-│           └── route.ts        # Secure API proxy (keeps key server-side)
-├── components/
-│   └── RecipePlatform.tsx      # Full app (all pages + AI integration)
-├── .env.local                  # Your API key (never commit this)
-└── .env.local.example          # Template
+app/
+  layout.tsx, page.tsx        Root layout and entry
+  error.tsx, not-found.tsx    Crash and 404 screens
+  icon.svg, manifest.ts       App icon and web manifest
+  api/claude/route.ts         Scoped, rate-limited Claude proxy (key stays server-side)
+  api/feedback/route.ts       Private feedback email
+components/
+  RecipePlatform.tsx          App shell, Generate, Discover, Pantry, Planner, Saved
+  NutritionPage.tsx           Nutrition journal
+hooks/
+  usePersistentState.ts       localStorage-backed state
+  useNutritionJournal.ts      Journal, goals and "my foods"
+lib/
+  nutrition.ts                Goal maths, diary totals, validation (unit-tested)
+  foods.ts                    Built-in food list in seven languages
+  recipe-api.ts, recipe-pdf.ts, i18n*.ts
+tests/                        Node test runner
 ```
 
 ## Features
 
-- **Generate** — Add ingredients, set cuisine/diet/time/skill filters, generate a full recipe with AI
-- **Improve** — One-click transforms: make it keto, reduce calories, add protein, etc.
-- **Discover** — Browse 12 curated recipes filterable by cuisine
-- **Pantry** — Track your ingredients, get recipe suggestions from what you have
-- **Planner** — 7-day AI meal plan with macro targets
-- **Save** — Save and manage your favorite recipes
-- **Private feedback** — Send a short note to the owner without exposing the recipient email
+- **Generate** — Add ingredients, set cuisine, diet, time and skill, and get a full recipe
+- **Improve** — One-tap changes, ingredient swaps, manual edits, serving scaling, cook mode, PDF
+- **Discover** — 24 curated dishes with cuisine, diet, time and skill filters
+- **Pantry** — Track ingredients and generate from what you have
+- **Planner** — 7-day plan with targets from your nutrition goals
+- **Nutrition** — Food journal: calories and macros, plate balance, water, 7-day history, AI food estimates
+- **Saved** — Keep, reopen and edit favorite recipes
+- **7 languages** and a night mode
+- **Private feedback** — Send a note to the owner without exposing the recipient email
+
+Everything a visitor saves stays in their browser (localStorage). There are no accounts.
 
 ## Deploy to Vercel
 

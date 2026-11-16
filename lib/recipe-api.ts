@@ -115,7 +115,8 @@ export function parseRecipe(text: string): Recipe {
   return recipe;
 }
 
-async function requestClaude(prompt: string): Promise<string> {
+/** Sends one prompt to the app's scoped Claude route and returns the reply text. */
+export async function requestClaude(prompt: string): Promise<string> {
   const response = await fetch("/api/claude", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

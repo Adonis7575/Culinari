@@ -1,87 +1,66 @@
-# Culina remediation audit
+# Culinaria audit and test report
 
-Date: 2026-08-03
+Date: 2026-11-15 · Scope: full code review, automated checks, and browser testing of every tab at 390×844 and 1280/1440×900 in light and dark themes. The previous report (2026-08-03) is in git history.
 
-Scope: dependency security, Next.js/React migration, Claude generation, accessibility, font and image delivery, theming, motion, maintainability, persistence, and rendered behavior at 390×844 and 1440×900.
+## Result
 
-## Final health score
+| Check | Before | After |
+| --- | --- | --- |
+| `npm run lint` / `npm run typecheck` / `npm run build` | Pass | Pass |
+| Unit tests (`npm test`) | None existed | 18 pass |
+| Browser flow tests (Playwright, mocked AI) | Not run before | 80 of 80 pass |
+| axe-core WCAG 2.2 AA, 6 tabs × 2 themes × 2 widths, plus dialogs | 79 contrast failures on Discover, 1–3 on every other light-theme page | 0 violations |
+| `npm audit --omit=dev` (what ships) | 0 | 0 |
+| `npm audit` (dev tooling) | 8 moderate | 8 moderate, see Open items |
+| Live AI call through `/api/claude` | Pass | Pass (recipe and food estimate) |
 
-| Dimension | Score | Verified state |
-| --- | ---: | --- |
-| Accessibility | 4/4 | Semantic landmarks, labels, focus states, live regions, modal handling, reduced-motion support, forced-colors support, and 44 px or larger visible controls at both audited viewports. |
-| Performance | 4/4 | Editorial sources reduced from 9.74 MiB to 591 KiB, images served through Next Image, fonts self-hosted by `next/font`, and broad transitions removed. |
-| Theming | 4/4 | The active palette and component states use semantic OKLCH tokens; no stray hex, RGB, or RGBA literals remain in the application styles. The warm light theme matches the documented kitchen-counter use case. |
-| Responsive | 4/4 | No horizontal overflow at 390 px or 1440 px, all five views retain one clear page heading, and navigation and interaction targets remain usable. |
-| Anti-patterns | 3/4 | Styling, persistence, and AI parsing/API logic are now isolated from the main component. Page views remain co-located and can be split further if the feature surface grows. |
+The August report scored accessibility 4/4, but the light theme failed colour contrast on every page: cream text on the terracotta accent measured 3.86:1 against the 4.5:1 minimum.
 
-**Overall: 19/20 — release-ready, with no open P0, P1, or P2 findings.**
+## Problems found and fixed
 
-## Completed remediation
+### Functional
+- **Saved recipes could not be opened.** The Saved tab only offered Remove. Cards now have View recipe, which opens the full recipe with cook mode, scaling, PDF, edits (persisted) and AI changes.
+- **A generated recipe was lost on leaving the Generate tab.** The generator now stays mounted, so the recipe and filters survive a visit to another tab.
+- **Generating gave no visible response on phones.** The progress and result render below the fold; the page now scrolls to them.
+- **Discover could show the wrong dish.** Opening one card, closing it, and opening another let the slower first reply overwrite the second. Requests are now tied to the open card. Reopening a dish also reuses the first result instead of paying for another generation.
+- **Stale pantry ingredients.** After one "Generate from pantry", every later visit to Generate reset the ingredient list to that old pantry snapshot.
+- **Planner targets were hard-coded** (1,800 kcal, 120/200/65 g). They now come from the nutrition goals.
+- **Pantry accepted duplicates.** It now refuses them with a message.
+- **Corrupted browser storage could crash a tab** (for example a meal-plan day stored as `null`). Saved recipes, pantry, meal plan and journal are validated on read.
+- AI improvement errors inside the Discover dialog were hidden behind the recipe; they now show above it.
+- Tabs now open at the top of the page instead of keeping the previous scroll position.
 
-### Dependency and framework security
+### Accessibility and layout
+- Light-theme accent, sage and smoke tokens darkened to clear 4.5:1; rating text and placeholders moved to readable tokens.
+- The Feedback button covered meal names and the Surprise button on phones. It is icon-only at that width.
+- Mobile navigation holds six tabs: they share the row when they fit and scroll sideways when a language runs long.
+- Saved-recipe titles are headings; decorative emoji are hidden from screen readers.
 
-- Upgraded Next.js 14.2.35 → 16.2.12 and React/React DOM 18 → 19.2.8.
-- Upgraded `@anthropic-ai/sdk` 0.27.x → 0.115.0, removing the vulnerable `form-data` chain.
-- Applied patched PostCSS 8.5.25 and Sharp 0.35.0 overrides while retaining Next Image functionality.
-- Migrated removed `next lint` behavior to ESLint flat config with compatible ESLint 9.39.5.
-- Configured `turbopack.root` in `next.config.js:3` so Next 16 resolves this project rather than the unrelated parent lockfile.
-- Both `npm audit --omit=dev` and the full `npm audit` now report zero vulnerabilities.
+### Security and delivery
+- Added `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy` and a `frame-ancestors 'none'` policy; removed `X-Powered-By`.
+- `/api/claude` rejects requests the browser labels cross-site, and its rate-limit table is now bounded.
+- Added an app icon, web manifest, Open Graph/Twitter metadata, a crash screen (`app/error.tsx`) and a 404 page. `/favicon.ico` previously returned 404.
 
-### Accessibility and responsive behavior
+## New: Nutrition tab
 
-- Increased `.editorial-chip-remove` from 30×30 px to 44×44 px at `components/RecipePlatform.css:1180`.
-- Browser measurement found no visible controls below 44 px at either 390×844 or 1440×900.
-- Existing skip-link, focus outline, semantic heading, live-region, modal focus, reduced-motion, and forced-colors behavior remains intact.
-- All views render without horizontal overflow at both audited widths.
+A food journal in the style of MyFitnessPal and MyPlate, stored on the device (no account).
 
-### Image and font delivery
+- Daily calorie ring and protein, carbs, fat and fiber bars against editable goals.
+- Goal calculator (Mifflin-St Jeor, metric or US units) with a 1,200 / 1,500 kcal floor and adults only.
+- Four meals per day; day-by-day navigation; 7-day chart with average, days logged and streak.
+- Four ways to log: search 106 built-in foods (by servings or grams), your saved recipes, an AI estimate from a plain description, or quick add with "my foods".
+- Plate balance: food groups against USDA MyPlate Plan daily amounts for the calorie goal.
+- Water tracker.
+- "Log to journal" on every recipe.
+- All seven languages, including food names and accent-insensitive search.
 
-- Converted all seven editorial PNG sources to WebP and updated every application reference.
-- Editorial source assets now total 605,372 bytes (591.2 KiB), down from 10,209,560 bytes (9.74 MiB), approximately 94% smaller.
-- Verified each WebP with Sharp and verified browser delivery through Next Image, including successful decoded hero imagery.
-- Replaced the render-blocking Google Fonts CSS `@import` with optimized `next/font` declarations in `app/layout.tsx:2`.
-- Added `npm run optimize:images` for repeatable conversion of future editorial PNGs.
+Food values are rounded USDA reference figures written from memory and checked for internal consistency (calories against macros), not line-by-line against FoodData Central. AI estimates are labelled as estimates.
 
-### Theming and motion
+## Open items
 
-- Moved the design system into `components/RecipePlatform.css` instead of injecting a 1,400-line string at runtime.
-- Converted the palette to semantic OKLCH tokens and replaced scattered literal colors with named surface, text, state, border, overlay, and shadow roles.
-- Replaced every `transition: all` declaration with explicit color, background, border, shadow, and transform transitions.
-- Retained the distinct Anime.js ambience on Discover, Pantry, Planner, and Saved; sampled transforms changed over time and reduced-motion remains respected at `components/RecipePlatform.css:1479`.
-
-### Maintainability and React 19 behavior
-
-- Reduced `components/RecipePlatform.tsx` from roughly 3,100 lines to 1,484 lines.
-- Extracted AI response parsing and the browser API client to `lib/recipe-api.ts`.
-- Extracted persistence to `hooks/usePersistentState.ts`, using `useSyncExternalStore` for hydration-safe, same-tab, cross-tab, and restricted-storage behavior.
-- Replaced effect-driven recipe resets with keyed recipe mounts and removed the redundant ingredient synchronization effect.
-- Verified a temporary pantry item persisted across a full reload, then removed the test item.
-
-### Claude Opus 5 generation
-
-- The server default remains the official `claude-opus-5` ID at `app/api/claude/route.ts:6`.
-- Increased `max_tokens` from 1,500 to 4,096 at `app/api/claude/route.ts:76` after the full UI test exposed truncated recipe JSON.
-- Added a concise retryable error for incomplete or malformed model output.
-- A full browser generation completed successfully and rendered 14 ingredients, 8 steps, and 4 nutrition values without console errors.
-
-## Verification results
-
-| Check | Result |
-| --- | --- |
-| `npm run lint` | Pass |
-| `npm run typecheck` | Pass |
-| `npm run build` | Pass on Next 16.2.12 with Turbopack |
-| `npm audit --omit=dev` | Pass — 0 vulnerabilities |
-| `npm audit` | Pass — 0 vulnerabilities |
-| Local page and WebP requests | Pass — HTTP 200 |
-| Claude transport smoke test | Pass — `claude-opus-5`, `end_turn`, `OK` |
-| Full recipe-generation UI | Pass — complete parsed recipe rendered |
-| Pantry persistence/reload | Pass |
-| Mobile and desktop overflow | Pass — none |
-| Visible control target size | Pass — no targets below 44 px |
-| Dynamic secondary backgrounds | Pass — all four present and moving |
-| Browser console | Pass — no warnings or errors |
-
-## Future enhancement
-
-- `RecipePlatform.tsx` still co-locates the five page views. Splitting those views is optional at the current scale, but should be the next structural step before adding more major features.
+- **Dev-only advisories.** 8 moderate `minimatch` advisories sit under `eslint-config-next`. The offered fix downgrades it to 15.x. Nothing in the shipped bundle is affected.
+- **Rate limiting is per server instance.** On Vercel each instance keeps its own counter, so the 60/hour limit is approximate. A shared store (Upstash, Vercel KV) would make it exact.
+- **Planner is still a shuffle, not AI,** and its per-day calorie figures are placeholders that do not change when a recipe is added. Pantry "Recipe suggestions" are a fixed list.
+- **`recipe-platform.jsx`** (51 KB, root) is an unused early version; `next-dev.*.log` and `tmp/` are also leftovers.
+- `RecipePlatform.tsx` is now about 2,400 lines. Nutrition lives in its own files; the other pages are still together.
+- Not tested: real phones, Safari and Firefox, screen readers, and sending real feedback email.
