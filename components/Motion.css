@@ -1,0 +1,59 @@
+/* Culinaria motion polish (Dec 2026). Used by components/Motion.tsx. */
+
+/* Nav: the active pill glides between tabs */
+.nav-tabs.has-ind { position: relative; }
+.nav-tabs.has-ind > .mo-ind { position: absolute; border-radius: 100px; background: var(--terra); pointer-events: none; z-index: 0; }
+.nav-tabs.has-ind .nav-tab { position: relative; z-index: 1; }
+.nav-tabs.has-ind .nav-tab.active { background: transparent; }
+.nav-tabs.has-ind .nav-tab.active .nav-badge { background: var(--on-accent); color: var(--terra); }
+
+/* Theme: circle wipe from the toggle (View Transitions) */
+.mo-wiping::view-transition-old(root),
+.mo-wiping::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+
+/* Save: heart that fills */
+.mo-heart { width: 1.05em; height: 1em; vertical-align: -0.15em; overflow: visible; margin-right: 0.35em; }
+.mo-heart-out { fill: none; stroke: currentColor; stroke-width: 2.2; }
+.mo-heart-liq { transform: translateY(32px); transition: transform 0.9s cubic-bezier(.22,1,.36,1); }
+.mo-heart.on .mo-heart-liq { transform: translateY(-4px); }
+.mo-heart-wave { fill: currentColor; animation: moWave 1.3s linear infinite; }
+.mo-heart.on { animation: moBump 0.45s cubic-bezier(.22,1,.36,1); }
+@keyframes moWave { to { transform: translateX(-16px); } }
+@keyframes moBump { 30% { transform: scale(.8); } 60% { transform: scale(1.2); } }
+
+/* Cook mode: ticks are drawn */
+.mo-tick { width: 0.95em; height: 0.95em; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.mo-tick path { stroke-dasharray: 1; stroke-dashoffset: 1; animation: moDraw 0.3s 0.05s cubic-bezier(.22,1,.36,1) forwards; }
+.check-box.on, .step-item.checked .step-num { animation: moPop 0.35s cubic-bezier(.22,1,.36,1); }
+@keyframes moDraw { to { stroke-dashoffset: 0; } }
+@keyframes moPop { 30% { transform: scale(.82); } 65% { transform: scale(1.12); } }
+
+/* Odometer */
+.mo-odo { display: inline-flex; font-variant-numeric: tabular-nums; }
+.mo-odo-c { display: inline-block; height: 1.1em; line-height: 1.1em; overflow: hidden; }
+.mo-odo-s { display: block; transition: transform 0.9s linear(0,.009,.035 2.1%,.141 4.4%,.281 6.7%,.723 12.9%,.938 16.7%,1.017,1.077,1.121 24%,1.149 26.3%,1.159,1.163 30.6%,1.154 33%,1.129 35.6%,1.051 42.1%,1.017 45.4%,.991 48.6%,.977 51.5%,.974 54.6%,.975 57.8%,.982 61.3%,1.003 71.6%,1.008 78.4%,1.001 98.3%,1); }
+.mo-odo-s i { display: block; height: 1.1em; line-height: 1.1em; font-style: normal; text-align: center; }
+
+/* Toasts: a deck that fans open */
+.toast-container.mo-deck { display: block; height: 0; width: min(360px, calc(100vw - 1.5rem)); }
+.toast-container.mo-deck .toast { position: absolute; right: 0; bottom: 0; left: 0; animation: none;
+  transition: transform 0.45s cubic-bezier(.22,1,.36,1), opacity 0.3s; transform-origin: 50% 100%; }
+.toast-container.mo-deck .toast.mo-enter { opacity: 0; transform: translateY(120%); }
+
+/* Generator: a recipe-shaped placeholder that hands off to the recipe */
+.mo-skel { max-width: 860px; margin: 0 auto 2rem; padding: 1.75rem; border-radius: 18px; background: var(--surface-soft, var(--warm-white)); border: 1px solid var(--border); display: grid; gap: 0.9rem; }
+.mo-skel .sk { border-radius: 8px; background: linear-gradient(100deg, var(--warm-white) 30%, var(--cream) 50%, var(--warm-white) 70%); background-size: 300% 100%; animation: moShimmer 1.5s linear infinite; }
+.mo-skel-row { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+.mo-skel-cols { display: grid; grid-template-columns: 1fr 1.5fr; gap: 1.5rem; margin-top: 0.5rem; }
+.mo-skel-col { display: grid; gap: 0.6rem; align-content: start; }
+.mo-skel-status { display: flex; align-items: center; gap: 0.75rem; }
+.mo-skel-status .loading-spinner { margin: 0; width: 22px; height: 22px; }
+.mo-handoff { animation: moIn 0.45s cubic-bezier(.22,1,.36,1) both; }
+@keyframes moShimmer { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes moIn { from { opacity: 0; transform: translateY(12px); } }
+@media (max-width: 700px) { .mo-skel-cols { grid-template-columns: 1fr; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mo-heart-liq, .mo-heart-wave, .mo-heart.on, .mo-odo-s, .toast-container.mo-deck .toast, .mo-skel .sk, .mo-handoff { animation: none !important; transition: none !important; }
+  .mo-tick path { animation: none !important; stroke-dashoffset: 0; }
+}
