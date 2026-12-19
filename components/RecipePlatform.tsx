@@ -1931,6 +1931,10 @@ function DiscoverPage({ onSave, savedIds, onAddToPlanner, onToast }: {
 }
 
 // ─── PantryPage ───────────────────────────────────────────────────────────────
+/** Stable key for a pantry row: its name plus which repeat of that name it is. */
+const pantryKey = (list: PantryItem[], i: number) =>
+  `${list[i].name}#${list.slice(0, i).filter(other => other.name === list[i].name).length}`;
+
 function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
   items: PantryItem[];
   setItems: React.Dispatch<React.SetStateAction<PantryItem[]>>;
@@ -1990,7 +1994,7 @@ function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
               </p>
             )}
             {items.map((item,i)=>(
-              <div key={i} className="pantry-item" data-flip={`${item.name}#${items.slice(0, i).filter(other => other.name === item.name).length}`}>
+              <div key={i} className="pantry-item" data-flip={pantryKey(items, i)}>
                 {editingIdx===i ? (
                   <div className="pantry-item-edit">
                     <input className="ingredient-input" aria-label={t("ingredientNameAria")} style={{padding:"0.35rem 0.5rem",fontSize:"0.82rem"}} value={editName} maxLength={80} onChange={e=>setEditName(e.target.value)} onKeyDown={event=>{if(event.key==="Enter")saveEdit();if(event.key==="Escape")setEditingIdx(null);}}/>
@@ -2013,7 +2017,7 @@ function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
                     <div className="pantry-item-actions">
                       <span style={{fontSize:"0.78rem",color:"var(--smoke)",fontFamily:"var(--font-mono),monospace"}}>{term(item.qty)}</span>
                       <button type="button" className="pantry-icon-btn edit" aria-label={t("editNamed", { name: term(item.name) })} onClick={()=>startEdit(i)}>✎</button>
-                      <button type="button" className="pantry-icon-btn delete" aria-label={t("removeNamed", { name: term(item.name) })} onClick={event=>exitThen(event.currentTarget.closest(".pantry-item"), ()=>setItems(p=>p.filter((_,j)=>j!==i)))}>×</button>
+                      <button type="button" className="pantry-icon-btn delete" aria-label={t("removeNamed", { name: term(item.name) })} onClick={event=>{const key=pantryKey(items,i);exitThen(event.currentTarget.closest(".pantry-item"), ()=>setItems(p=>p.filter((_,j)=>pantryKey(p,j)!==key)));}}>×</button>
                     </div>
                   </>
                 )}
@@ -2361,7 +2365,7 @@ function CulinariaApp() {
     active?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [tab]);
   const theme: ThemeMode = storedTheme === "dark" ? "dark" : "light";
-  useGlide(navTabsRef, '[aria-current="page"]', [tab, saved.length]);
+  useGlide(navTabsRef, '[aria-current="page"]', [tab, saved.length, lang]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
