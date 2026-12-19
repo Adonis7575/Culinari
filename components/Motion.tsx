@@ -132,7 +132,8 @@ export function DrawnTick({ className = "" }: { className?: string }) {
 export function Odometer({ text }: { text: string }) {
   const chars = [...text];
   return (
-    <span className="mo-odo" aria-label={text}>
+    <span className="mo-odo">
+      <span className="sr-only">{text}</span>
       {chars.map((ch, i) => {
         const key = chars.length - i;
         if (!/\d/.test(ch)) return <span key={`s${key}`} aria-hidden="true">{ch}</span>;
