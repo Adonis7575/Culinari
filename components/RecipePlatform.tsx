@@ -1,7 +1,7 @@
 "use client";
 
 // Culinaria: multi-select dietary needs, textures, expanded cuisines, cook mode, scaling, and surprise.
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import { animate, createScope, stagger } from "animejs";
 import {
@@ -44,6 +44,7 @@ import {
 } from "../lib/i18n";
 import { LanguageProvider, useI18n } from "../lib/i18n-context";
 import "./RecipePlatform.css";
+import { DrawnTick, LiquidHeart, exitThen, themeWipe, useFlip, useGlide } from "./Motion";
 
 // ─── Constants ──────────────────────────────────────────────────────────────
 const CUISINE_GROUPS: Record<string, string[]> = {
@@ -366,10 +367,33 @@ function scaleAmount(amount: string, factor: number): string {
 
 // ─── Toast ───────────────────────────────────────────────────────────────────
 function Toast({ toasts }: { toasts: Array<{id:number;msg:string;icon:string}> }) {
+  // Toasts stack into a small deck (newest in front) that fans open on hover, focus or tap.
+  const ref = useRef<HTMLDivElement>(null);
+  const seen = useRef(new Set<number>());
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const box = ref.current;
+    if (!box) return;
+    const els = [...box.querySelectorAll<HTMLElement>(":scope > .toast")].reverse();
+    const layout = () => els.forEach((el, i) => {
+      const y = open ? -i * (el.offsetHeight + 8) : -i * 10;
+      el.style.transform = `translateY(${y}px) scale(${open ? 1 : 1 - i * 0.05})`;
+      el.style.opacity = !open && i > 2 ? "0" : "1";
+      el.style.zIndex = String(100 - i);
+    });
+    const fresh = els.filter(el => !seen.current.has(Number(el.dataset.id)));
+    fresh.forEach(el => { el.style.transform = "translateY(120%)"; el.style.opacity = "0"; seen.current.add(Number(el.dataset.id)); });
+    if (!fresh.length) { layout(); return; }
+    let raf = requestAnimationFrame(() => { raf = requestAnimationFrame(layout); });
+    return () => cancelAnimationFrame(raf);
+  }, [toasts, open]);
   return (
-    <div className="toast-container" role="status" aria-live="polite" aria-atomic="true">
+    <div ref={ref} className="toast-container mo-deck" role="status" aria-live="polite" aria-atomic="true"
+      onPointerEnter={e => { if (e.pointerType !== "touch") setOpen(true); }}
+      onPointerLeave={e => { if (e.pointerType !== "touch") setOpen(false); }}
+      onClick={() => setOpen(o => !o)}>
       {toasts.map(t => (
-        <div key={t.id} className="toast">{t.icon} {t.msg}</div>
+        <div key={t.id} data-id={t.id} className="toast">{t.icon} {t.msg}</div>
       ))}
     </div>
   );
@@ -927,7 +951,7 @@ function RecipeOutput({ recipe, saved, isImproving, onSave, onRecipeChange, onIm
                     setCheckedIng(s=>toggleSet(s,i));
                   }
                 } : undefined}>
-                {cookMode && <span className={`check-box${checkedIng.has(i)?" on":""}`}>{checkedIng.has(i)?"✓":""}</span>}
+                {cookMode && <span className={`check-box${checkedIng.has(i)?" on":""}`}>{checkedIng.has(i)?<DrawnTick/>:""}</span>}
                 {isEditing ? (
                   <div className="ingredient-main ingredient-edit-fields">
                     <label className="sr-only" htmlFor={`${substituteRequestId}-ingredient-${i}-amount`}>{t("ingredientAmountN", { n: i + 1 })}</label>
@@ -1056,7 +1080,7 @@ function RecipeOutput({ recipe, saved, isImproving, onSave, onRecipeChange, onIm
                     setCheckedSteps(s=>toggleSet(s,i));
                   }
                 } : undefined}>
-                <span className="step-num">{cookMode&&checkedSteps.has(i)?"✓":i+1}</span>
+                <span className="step-num">{cookMode&&checkedSteps.has(i)?<DrawnTick/>:i+1}</span>
                 {isEditing ? (
                   <>
                     <label className="sr-only" htmlFor={`${substituteRequestId}-step-${i}`}>{t("directionN", { n: i + 1 })}</label>
@@ -1137,7 +1161,7 @@ function RecipeOutput({ recipe, saved, isImproving, onSave, onRecipeChange, onIm
         </div>}
         {!isEditing && <div className="recipe-actions">
           <button type="button" className={`btn-action${saved?" saved":""}`} aria-pressed={saved} onClick={onSave}>
-            {saved ? `✓ ${t("saved")}` : `♡ ${t("saveRecipe")}`}
+            <LiquidHeart filled={saved} />{saved ? t("saved") : t("saveRecipe")}
           </button>
           <button type="button" className="btn-action" onClick={() => {
             const txt = `${recipe.name} (${t("servesN", { n: servings })})\n\n${t("ingredients")}:\n${recipe.ingredients?.map(i=>`${scaleAmount(i.amount, factor)} ${i.name}`).join('\n')}\n\n${t("stepsHeading")}:\n${recipe.steps?.map((s,i)=>`${i+1}. ${s}`).join('\n')}`;
@@ -1526,16 +1550,27 @@ function GeneratorPage({ onSave, savedIds, initialIngredients, onAddToPlanner, o
       <div ref={resultsRef} className="generator-results-anchor" />
       {error && <div className="error-message" role="alert" style={{maxWidth:"860px",margin:"0 auto 2rem"}}>{error}</div>}
       {loading && (
-        <div className="loading-state generator-results" role="status" aria-live="polite">
-          <div className="loading-spinner"/>
-          <div>
-            <div className="loading-label">{t("craftingRecipe")}</div>
-            <div className="loading-sublabel">{t("craftingSub")}</div>
+        <div className="mo-skel generator-results" role="status" aria-live="polite">
+          <div className="mo-skel-status">
+            <div className="loading-spinner"/>
+            <div>
+              <div className="loading-label">{t("craftingRecipe")}</div>
+              <div className="loading-sublabel">{t("craftingSub")}</div>
+            </div>
+          </div>
+          <div aria-hidden="true" style={{display:"grid",gap:"0.9rem"}}>
+            <div className="sk" style={{height:"2.2rem",width:"min(420px,80%)"}}/>
+            <div className="sk" style={{height:"1rem",width:"min(560px,95%)"}}/>
+            <div className="mo-skel-row">{[88,70,96,64].map(w=><div key={w} className="sk" style={{height:"1.6rem",width:w}}/>)}</div>
+            <div className="mo-skel-cols">
+              <div className="mo-skel-col">{[90,75,82,68,88].map((w,k)=><div key={k} className="sk" style={{height:"0.95rem",width:`${w}%`}}/>)}</div>
+              <div className="mo-skel-col">{[96,88,92,70].map((w,k)=><div key={k} className="sk" style={{height:"2.6rem",width:`${w}%`}}/>)}</div>
+            </div>
           </div>
         </div>
       )}
       {recipe && !loading && (
-        <div className="generator-results">
+        <div className="generator-results mo-handoff">
           <RecipeOutput key={`${recipe.name}-${recipe.servings}`} recipe={recipe} saved={savedIds.has(recipe.name)} isImproving={improving} onSave={()=>onSave(recipe)} onRecipeChange={setRecipe} onImprove={improve} onTryAnother={()=>improve(DIFFERENT_RECIPE_PROMPT)} onAddToPlanner={(day,meal)=>onAddToPlanner(recipe,day,meal)} onToast={onToast}/>
         </div>
       )}
@@ -1904,6 +1939,8 @@ function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
 }) {
   const { t, term } = useI18n();
   const [newItem, setNewItem] = useState("");
+  const pantryListRef = useRef<HTMLDivElement>(null);
+  useFlip(pantryListRef, [items]);
   const [editingIdx, setEditingIdx] = useState<number|null>(null);
   const [editName, setEditName] = useState("");
   const [editQty, setEditQty] = useState("");
@@ -1945,7 +1982,7 @@ function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
           <button type="submit" className="btn-add">+ {t("add")}</button>
         </form>
         <div className="pantry-grid">
-          <div className="pantry-card">
+          <div className="pantry-card" ref={pantryListRef}>
             <h2 className="pantry-card-title">◎ {t("currentStock")}</h2>
             {items.length===0 && (
               <p style={{fontSize:"0.85rem",color:"var(--smoke)",padding:"0.75rem 0 1rem"}}>
@@ -1953,7 +1990,7 @@ function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
               </p>
             )}
             {items.map((item,i)=>(
-              <div key={i} className="pantry-item">
+              <div key={i} className="pantry-item" data-flip={`${item.name}#${items.slice(0, i).filter(other => other.name === item.name).length}`}>
                 {editingIdx===i ? (
                   <div className="pantry-item-edit">
                     <input className="ingredient-input" aria-label={t("ingredientNameAria")} style={{padding:"0.35rem 0.5rem",fontSize:"0.82rem"}} value={editName} maxLength={80} onChange={e=>setEditName(e.target.value)} onKeyDown={event=>{if(event.key==="Enter")saveEdit();if(event.key==="Escape")setEditingIdx(null);}}/>
@@ -1976,7 +2013,7 @@ function PantryPage({ items, setItems, onGenerateFromPantry, onToast }: {
                     <div className="pantry-item-actions">
                       <span style={{fontSize:"0.78rem",color:"var(--smoke)",fontFamily:"var(--font-mono),monospace"}}>{term(item.qty)}</span>
                       <button type="button" className="pantry-icon-btn edit" aria-label={t("editNamed", { name: term(item.name) })} onClick={()=>startEdit(i)}>✎</button>
-                      <button type="button" className="pantry-icon-btn delete" aria-label={t("removeNamed", { name: term(item.name) })} onClick={()=>setItems(p=>p.filter((_,j)=>j!==i))}>×</button>
+                      <button type="button" className="pantry-icon-btn delete" aria-label={t("removeNamed", { name: term(item.name) })} onClick={event=>exitThen(event.currentTarget.closest(".pantry-item"), ()=>setItems(p=>p.filter((_,j)=>j!==i)))}>×</button>
                     </div>
                   </>
                 )}
@@ -2064,6 +2101,8 @@ function SavedPage({ saved, onRemove, onUpdate, onAddToPlanner, onToast }: {
 }) {
   const { t, term, lang, localizeError } = useI18n();
   const [activeName, setActiveName] = useState<string|null>(null);
+  const savedGridRef = useRef<HTMLDivElement>(null);
+  useFlip(savedGridRef, [saved]);
   const [improving, setImproving] = useState(false);
   const [error, setError] = useState<string|null>(null);
   const requestRef = useRef(0);
@@ -2115,9 +2154,9 @@ function SavedPage({ saved, onRemove, onUpdate, onAddToPlanner, onToast }: {
             <p style={{fontSize:"0.9rem",color:"var(--text-muted)",marginTop:"0.5rem"}}>{t("noSavedSub")}</p>
           </div>
         ) : (
-          <div className="recipe-grid">
+          <div className="recipe-grid" ref={savedGridRef}>
             {saved.map((r,i)=>(
-              <article key={`${r.name}-${i}`} className="recipe-card saved-card">
+              <article key={`${r.name}-${i}`} data-flip={r.name} className="recipe-card saved-card">
                 <div className="recipe-card-img">
                   <span style={{position:"relative",zIndex:1,fontSize:"3rem"}} aria-hidden="true">{r.emoji||"🍽️"}</span>
                   <div className="recipe-card-img-overlay"/>
@@ -2133,7 +2172,7 @@ function SavedPage({ saved, onRemove, onUpdate, onAddToPlanner, onToast }: {
                     <button type="button" className="btn-action saved-card-view" disabled={!r.ingredients.length || !r.steps.length} onClick={()=>{ setError(null); setActiveName(r.name); }}>
                       {t("viewRecipe")}
                     </button>
-                    <button type="button" className="btn-action" aria-label={t("removeNamed", { name: r.name })} onClick={()=>onRemove(r)}>
+                    <button type="button" className="btn-action" aria-label={t("removeNamed", { name: r.name })} onClick={event=>exitThen(event.currentTarget.closest(".saved-card"), ()=>onRemove(r))}>
                       {t("remove")}
                     </button>
                   </div>
@@ -2322,6 +2361,7 @@ function CulinariaApp() {
     active?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [tab]);
   const theme: ThemeMode = storedTheme === "dark" ? "dark" : "light";
+  useGlide(navTabsRef, '[aria-current="page"]', [tab, saved.length]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -2377,7 +2417,8 @@ function CulinariaApp() {
             </div>
           </div>
           <div className="nav-actions">
-            <div className="nav-tabs" ref={navTabsRef}>
+            <div className="nav-tabs has-ind" ref={navTabsRef}>
+              <span className="mo-ind" aria-hidden="true"/>
               {NAV_TABS.map(item=>{
                 const badge = item.id === "saved" ? saved.length || null : null;
                 return (
@@ -2393,7 +2434,14 @@ function CulinariaApp() {
               aria-label={t("nightMode")}
               aria-pressed={theme === "dark"}
               title={theme === "dark" ? t("switchToDay") : t("switchToNight")}
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              onClick={event => {
+                const next: ThemeMode = theme === "dark" ? "light" : "dark";
+                themeWipe(event, root => {
+                  root.dataset.theme = next;
+                  root.style.colorScheme = next;
+                  setTheme(next);
+                });
+              }}
             >
               {theme === "dark"
                 ? <Sun size={19} weight="duotone" aria-hidden="true" />

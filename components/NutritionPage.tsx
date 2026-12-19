@@ -66,6 +66,7 @@ import {
   type ServingUnit,
 } from "../lib/nutrition";
 import "./NutritionPage.css";
+import { Odometer } from "./Motion";
 
 // ─── Labels ──────────────────────────────────────────────────────────────────
 export const MEAL_LABEL: Record<MealId, UIKey> = {
@@ -836,7 +837,7 @@ export default function NutritionPage({ savedRecipes, onToast, background }: {
                     />
                   </svg>
                   <div className="nt-ring-center">
-                    <span className="nt-ring-value">{formatNumber(lang, Math.abs(remaining))}</span>
+                    <span className="nt-ring-value"><Odometer text={formatNumber(lang, Math.abs(remaining))} /></span>
                     <span className="nt-ring-label">{unit} {remaining < 0 ? t("ntOver") : t("ntRemaining")}</span>
                   </div>
                 </div>
