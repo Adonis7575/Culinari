@@ -39,8 +39,10 @@ export function useGlide(ref: RefObject<HTMLElement | null>, selector: string, d
     };
     place(placed.current);
     placed.current = true;
+    // Watch the items too: a fixed-width row doesn't resize when a label changes length.
     const ro = new ResizeObserver(() => place(false));
     ro.observe(box);
+    Array.from(box.children).forEach(child => { if (child !== ind) ro.observe(child); });
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
@@ -79,12 +81,22 @@ export function useFlip(ref: RefObject<HTMLElement | null>, deps: unknown[]) {
 
 /** Fades an element out (slide right, slight shrink) before `remove` runs. */
 export function exitThen(el: Element | null | undefined, remove: () => void) {
-  if (!el || reducedMotion()) { remove(); return; }
-  const anim = (el as HTMLElement).animate(
+  const node = el as HTMLElement | null | undefined;
+  if (node?.dataset.moLeaving) return; // already on its way out: ignore repeat clicks
+  if (!node || reducedMotion()) { remove(); return; }
+  node.dataset.moLeaving = "1";
+  const anim = node.animate(
     [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateX(24px) scale(.97)" }],
     { duration: 220, easing: "cubic-bezier(.55,0,1,.45)", fill: "forwards" },
   );
-  anim.finished.then(remove, remove);
+  const done = () => {
+    // Commit the removal first, then drop the faded-out state: React may reuse this
+    // DOM node for the next item, which must not stay invisible.
+    flushSync(remove);
+    anim.cancel();
+    delete node.dataset.moLeaving;
+  };
+  anim.finished.then(done, done);
 }
 
 /** Switches theme with a circle that spreads from the button that was pressed. */
